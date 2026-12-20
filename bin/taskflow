@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+RUNTIME = ROOT / '.runtime'
+PORT = 8108
+
+
+def health():
+    try:
+        with urllib.request.urlopen(f'http://127.0.0.1:{PORT}/api/health', timeout=2) as response:
+            data = json.load(response)
+            return data if data.get('application') == 'Taskflow' else None
+    except Exception:
+        return None
+
+
+def node():
+    path = os.environ.get('TASKFLOW_NODE') or shutil.which('node')
+    if not path:
+        path = str(Path.home() / '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node')
+    if not Path(path).is_file():
+        sys.exit('Не найден Node.js. Укажите TASKFLOW_NODE.')
+    return path
+
+
+def build():
+    executable = node()
+    env = {**os.environ, 'PATH': str(Path(executable).parent) + os.pathsep + os.environ.get('PATH', '')}
+    subprocess.run([executable, 'node_modules/vite/bin/vite.js', 'build'], cwd=ROOT, env=env, check=True)
+
+
+def main():
+    command = sys.argv[1] if len(sys.argv) > 1 else 'status'
+    RUNTIME.mkdir(mode=0o700, exist_ok=True)
+    pidfile = RUNTIME / 'server.pid'
+    if command == 'build':
+        build()
+    elif command == 'start':
+        if health():
+            print(f'Taskflow уже работает: http://localhost:{PORT}')
+            return
+        if not (ROOT / 'dist/client/index.html').is_file():
+            build()
+        with (RUNTIME / 'server.log').open('a') as output:
+            process = subprocess.Popen([sys.executable, str(ROOT / 'backend/server.py'), '--port', str(PORT)], cwd=ROOT, stdout=output, stderr=output, start_new_session=True)
+        pidfile.write_text(str(process.pid))
+        print(f'Taskflow запускается: http://localhost:{PORT}')
+    elif command == 'stop':
+        state = health()
+        if state and pidfile.exists() and state.get('pid') == int(pidfile.read_text()):
+            os.kill(state['pid'], signal.SIGTERM)
+            pidfile.unlink()
+            print('Taskflow остановлен. Данные сохранены.')
+        else:
+            print('Работающий процесс Taskflow не найден.')
+    elif command == 'status':
+        print(f'Taskflow работает: http://localhost:{PORT}' if health() else 'Taskflow остановлен.')
+    elif command == 'test':
+        result = subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-s', 'backend/tests', '-v'], cwd=ROOT)
+        sys.exit(result.returncode)
+    else:
+        sys.exit('Команды: build, start, stop, status, test')
+
+
+if __name__ == '__main__':
+    main()

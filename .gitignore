@@ -1,0 +1,10 @@
+.runtime/
+.env*
+node_modules/
+dist/
+__pycache__/
+*.sqlite*
+*.pyc
+*.log
+.DS_Store
+credentials.json
